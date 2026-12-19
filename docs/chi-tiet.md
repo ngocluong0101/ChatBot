@@ -215,6 +215,7 @@ python -m evals.perf.summarize evals/reports/final-perf-*.json --readme docs/chi
 │   ├── pipeline.py         # luồng hỏi đáp: viết lại câu hỏi, gọi mô hình, nguồn trích dẫn
 │   ├── evaluate.py         # đánh giá (retrieval, từ chối, trả lời, khoảng tin cậy)
 │   ├── stats.py            # thống kê bộ tài liệu sau khi chia
+│   ├── prepare.py          # chạy một lần trước API: kiểm tra Ollama, tải model, dựng chỉ mục (dịch vụ `prepare`)
 │   ├── telemetry.py        # tracing (OpenTelemetry) và metrics (Prometheus)
 │   ├── api.py              # REST API (FastAPI): semaphore, 503 khi quá tải, /metrics
 │   ├── static/index.html   # giao diện web
@@ -224,7 +225,7 @@ python -m evals.perf.summarize evals/reports/final-perf-*.json --readme docs/chi
 ├── data/                   # SOURCES.md và thư mục corpus/ (PDF không đưa vào repo)
 ├── docs/                   # hướng dẫn quay demo
 ├── tests/                  # kiểm thử tự động
-├── Dockerfile, docker-compose.yml
+├── Dockerfile, docker-compose.yml, docker-compose.gpu.yml
 └── .github/workflows/      # kiểm tra tự động khi đẩy mã lên GitHub
 ```
 

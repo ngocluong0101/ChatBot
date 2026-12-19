@@ -24,13 +24,13 @@ COPY ragbot ./ragbot
 COPY chatbot.py .
 
 # PDF văn bản pháp luật không nằm trong image: docker-compose gắn ./data vào /app/data (chỉ đọc).
-# /data giữ model HuggingFace đã tải và FAISS index: mount volume để không tải/dựng lại mỗi lần.
+# /data giữ model HuggingFace đã tải (và chỉ mục FAISS nếu dùng): mount volume để không tải lại mỗi lần.
 RUN useradd --create-home app && mkdir -p /data && chown -R app /data
 USER app
 VOLUME /data
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=300s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=4)"
 
 CMD ["uvicorn", "ragbot.api:app", "--host", "0.0.0.0", "--port", "8000"]

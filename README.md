@@ -35,16 +35,32 @@ Công nghệ: Python, LangChain, FastAPI, Ollama (`qwen2.5:7b-instruct`), `BAAI/
 
 ## Bắt đầu nhanh
 
-**Chuẩn bị:** đặt các PDF văn bản pháp luật (phải có lớp chữ, không phải ảnh scan) vào `data/corpus/` và ghi nguồn vào [data/SOURCES.md](data/SOURCES.md). PDF không nằm trong repo; hướng dẫn ở [data/corpus/README.md](data/corpus/README.md).
-
-**Docker** (cần ~10 GB tải mô hình lần đầu):
+**Docker** (cách khuyên dùng: cùng một lệnh trên mọi máy có Docker Compose v2, cần ~15 GB đĩa trống):
 
 ```bash
+# 1. Đặt PDF văn bản pháp luật (có lớp chữ, không phải ảnh scan) vào data/corpus/ và ghi nguồn vào data/SOURCES.md.
+#    PDF không nằm trong repo; hướng dẫn ở data/corpus/README.md.
+# 2. Một lệnh duy nhất:
 docker compose up -d --build
-docker compose exec ollama ollama pull qwen2.5:7b-instruct   # chỉ lần đầu
+# 3. Lần đầu mất lâu (tải ~11 GB model, dựng chỉ mục); theo dõi tiến độ:
+docker compose logs -f ollama-pull prepare
 ```
 
-Mở http://localhost:8000. Lần đầu dựng chỉ mục mất vài chục phút trên CPU; có GPU NVIDIA thì thêm `-f docker-compose.gpu.yml`.
+Mở http://localhost:8000 khi `app` đã chạy (`docker compose ps`). Các bước chạy lần lượt: `ollama` + `qdrant` →
+`ollama-pull` (tải LLM) → `prepare` (tải model embedding/reranker, dựng chỉ mục) → `app`. Hai bước giữa chạy một
+lần rồi thoát; từ lần sau mọi thứ nằm trong volume nên `app` lên sau vài chục giây. Thiếu PDF hoặc tải lỗi thì
+`prepare` thoát với lý do ở `docker compose logs prepare` và `app` không khởi động.
+
+| Muốn | Lệnh |
+|---|---|
+| Đổi cổng | `APP_PORT=8080 docker compose up -d` |
+| Đổi LLM | `RAG_LLM_MODEL=llama3.2:3b docker compose up -d` |
+| Dùng GPU NVIDIA cho Ollama (cần nvidia-container-toolkit) | thêm `-f docker-compose.gpu.yml` |
+| Yêu cầu khóa API | đặt `RAG_API_KEY` trong shell hoặc file `.env` cạnh compose |
+| Thêm/sửa PDF | bỏ file vào `data/corpus/`, thêm dòng vào `data/SOURCES.md`, rồi `docker compose up -d` (chỉ file mới/đổi được embed lại) |
+| Xóa sạch (kể cả model đã tải) | `docker compose down -v` |
+
+Embedding và reranker trong container chạy trên CPU (image dùng torch bản CPU); GPU chỉ dành cho Ollama.
 
 **Chạy trực tiếp** (Python 3.10 + [Ollama](https://ollama.com)):
 

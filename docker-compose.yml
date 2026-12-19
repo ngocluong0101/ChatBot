@@ -1,7 +1,39 @@
-# Chạy:  docker compose up -d --build
-# Lần đầu cần tải model LLM vào Ollama (app sẽ tự khởi động lại khi model đã có):
-#        docker compose exec ollama ollama pull qwen2.5:7b-instruct
-# Mở http://localhost:8000
+# Chạy một lệnh trên máy mới (cần Docker + Docker Compose v2, ~15 GB đĩa trống):
+#   1. Đặt PDF vào data/corpus/ (xem data/corpus/README.md; PDF không nằm trong repo)
+#   2. docker compose up -d --build
+#   3. docker compose logs -f ollama-pull prepare     # theo dõi tải model và dựng chỉ mục (lần đầu rất lâu)
+# Mở http://localhost:8000 (đổi cổng: APP_PORT=8080 docker compose up -d).
+#
+# Thứ tự khởi động (mỗi bước chỉ chạy khi bước trước xong):
+#   ollama, qdrant  ->  ollama-pull (tải LLM)  ->  prepare (tải model embedding/reranker, dựng chỉ mục)  ->  app
+# Chạy lại lần sau: mọi thứ đã nằm trong volume nên app lên sau vài chục giây.
+# Thiếu PDF hoặc sai tên model thì `prepare` / `ollama-pull` thoát với lỗi và `app` không khởi động;
+# xem lý do bằng `docker compose logs prepare`.
+
+x-ragbot: &ragbot
+  # Một image cho `prepare` và `app`; cả hai khai báo build để `up --build` luôn dựng đúng mã hiện tại.
+  build: .
+  image: ragbot:local
+  environment:
+    RAG_OLLAMA_BASE_URL: http://ollama:11434
+    RAG_LLM_MODEL: ${RAG_LLM_MODEL:-qwen2.5:7b-instruct}
+    RAG_VECTOR_STORE: qdrant
+    RAG_QDRANT_URL: http://qdrant:6333
+    # Đặt RAG_API_KEY (trong shell hoặc file .env cạnh compose) để yêu cầu header X-API-Key.
+    RAG_API_KEY: ${RAG_API_KEY:-}
+    # Quan sát: /metrics luôn bật; tracing chỉ gửi đi khi bật và có service jaeger (profile `tracing`).
+    RAG_TRACING_ENABLED: ${RAG_TRACING_ENABLED:-false}
+    RAG_OTLP_ENDPOINT: http://jaeger:4318
+    # Số lượt hỏi xử lý đồng thời; đặt bằng OLLAMA_NUM_PARALLEL của service ollama (xem docs/chi-tiet.md).
+    RAG_MAX_CONCURRENT_REQUESTS: ${RAG_MAX_CONCURRENT_REQUESTS:-1}
+    # Tải model HuggingFace bằng HTTP thường; giao thức Xet có thể bị treo trên một số mạng.
+    HF_HUB_DISABLE_XET: "1"
+  volumes:
+    # Bộ văn bản pháp luật: ./data/corpus (PDF) và ./data/SOURCES.md, không nằm trong image.
+    - ./data:/app/data:ro
+    # Model HuggingFace đã tải và thư mục chỉ mục: giữ lại giữa các lần chạy.
+    - appdata:/data
+
 services:
   ollama:
     image: ollama/ollama:latest
@@ -12,10 +44,23 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    restart: unless-stopped
     # Dùng GPU NVIDIA: chạy thêm file docker-compose.gpu.yml (cần nvidia-container-toolkit):
     #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 
-  # Kho vector. Không publish cổng 6333/6334 ra máy chủ: chỉ service `app` trong cùng mạng Compose truy cập được.
+  # Tải model LLM vào Ollama (bỏ qua nếu đã có), rồi thoát. Đổi model: RAG_LLM_MODEL=llama3.2:3b docker compose up -d
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull"]
+    command: ["${RAG_LLM_MODEL:-qwen2.5:7b-instruct}"]
+    restart: "no"
+
+  # Kho vector. Không publish cổng 6333/6334 ra máy chủ: chỉ các service trong cùng mạng Compose truy cập được.
   # (Muốn xem dashboard, thêm tạm `ports: ["127.0.0.1:6333:6333"]`, đừng mở ra 0.0.0.0.)
   qdrant:
     image: qdrant/qdrant:v1.20.0
@@ -39,34 +84,30 @@ services:
       - "127.0.0.1:16686:16686"
     restart: unless-stopped
 
-  app:
-    build: .
+  # Chạy một lần: tải model embedding + reranker (~6,5 GB), dựng/cập nhật chỉ mục trong Qdrant. Chạy lại thì
+  # chỉ xử lý file PDF mới hoặc đã đổi. Thoát mã khác 0 nếu thiếu PDF, thiếu model Ollama hoặc tải lỗi.
+  prepare:
+    <<: *ragbot
+    command: ["python", "-m", "ragbot.prepare"]
     depends_on:
+      ollama-pull:
+        condition: service_completed_successfully
+      qdrant:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    <<: *ragbot
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
       ollama:
         condition: service_healthy
       qdrant:
         condition: service_healthy
-    environment:
-      RAG_OLLAMA_BASE_URL: http://ollama:11434
-      RAG_VECTOR_STORE: qdrant
-      RAG_QDRANT_URL: http://qdrant:6333
-      # Đặt RAG_API_KEY (trong shell hoặc file .env cạnh compose) để yêu cầu header X-API-Key.
-      RAG_API_KEY: ${RAG_API_KEY:-}
-      # Quan sát: /metrics luôn bật; tracing chỉ gửi đi khi bật và có service jaeger (profile `tracing`).
-      RAG_TRACING_ENABLED: ${RAG_TRACING_ENABLED:-false}
-      RAG_OTLP_ENDPOINT: http://jaeger:4318
-      # Số lượt hỏi xử lý đồng thời; đặt bằng OLLAMA_NUM_PARALLEL của service ollama (xem README, mục hiệu năng).
-      RAG_MAX_CONCURRENT_REQUESTS: ${RAG_MAX_CONCURRENT_REQUESTS:-1}
-      # Tải model HuggingFace bằng HTTP thường; giao thức Xet có thể bị treo trên một số mạng.
-      HF_HUB_DISABLE_XET: "1"
     ports:
-      - "8000:8000"
-    volumes:
-      # Bộ văn bản pháp luật: ./data/corpus (PDF) và ./data/SOURCES.md, không nằm trong image.
-      - ./data:/app/data:ro
-      - appdata:/data
-    # App thoát khi Ollama chưa có model; tự thử lại sau khi bạn `ollama pull`.
-    restart: on-failure
+      - "${APP_PORT:-8000}:8000"
+    restart: unless-stopped
 
 volumes:
   ollama:

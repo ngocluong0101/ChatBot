@@ -4,15 +4,19 @@ name: Docker build
 on:
   push:
     branches: [main]
-    paths: [Dockerfile, .dockerignore, requirements.txt, "ragbot/**", chatbot.py, docker-compose.yml]
+    paths: [Dockerfile, .dockerignore, requirements.txt, "ragbot/**", chatbot.py, docker-compose.yml, docker-compose.gpu.yml]
   pull_request:
-    paths: [Dockerfile, .dockerignore, requirements.txt, "ragbot/**", chatbot.py, docker-compose.yml]
+    paths: [Dockerfile, .dockerignore, requirements.txt, "ragbot/**", chatbot.py, docker-compose.yml, docker-compose.gpu.yml]
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate compose files
+        run: |
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.gpu.yml config -q
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
